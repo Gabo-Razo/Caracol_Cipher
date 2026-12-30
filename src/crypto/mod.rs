@@ -6,6 +6,7 @@ pub mod mem;
 pub mod rand;
 pub mod kdf;
 pub mod sbox;
+pub mod shred;
 
 #[allow(unused_imports)]
 pub use sha256::{sha256_digest, Sha256};
@@ -16,3 +17,4 @@ pub use mem::{SecureBuffer, SecureKey, zeroize_slice};
 pub use rand::{fill_secure_random, random_16, random_32, DeterministicPrng};
 pub use kdf::{derive_session_keys, pbkdf2_sha256, SessionKeys};
 pub use sbox::DynamicSBox;
+pub use shred::secure_shred;

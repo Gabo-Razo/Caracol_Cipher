@@ -70,6 +70,75 @@ impl Drop for SecureBuffer {
     }
 }
 
+#[cfg(unix)]
+unsafe extern "C" {
+    fn mlock(addr: *const std::ffi::c_void, len: usize) -> i32;
+    fn munlock(addr: *const std::ffi::c_void, len: usize) -> i32;
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn VirtualLock(lpAddress: *mut std::ffi::c_void, dwSize: usize) -> i32;
+    fn VirtualUnlock(lpAddress: *mut std::ffi::c_void, dwSize: usize) -> i32;
+    fn IsDebuggerPresent() -> i32;
+}
+
+/// Bloquea un slice en la memoria RAM física para impedir que el SO lo envíe al archivo swap/pagefile en disco.
+pub fn lock_memory_slice(slice: &[u8]) {
+    if slice.is_empty() {
+        return;
+    }
+    #[cfg(unix)]
+    unsafe {
+        let _ = mlock(slice.as_ptr() as *const std::ffi::c_void, slice.len());
+    }
+    #[cfg(windows)]
+    unsafe {
+        let _ = VirtualLock(slice.as_ptr() as *mut std::ffi::c_void, slice.len());
+    }
+}
+
+/// Desbloquea un slice previamente asegurado en memoria RAM.
+pub fn unlock_memory_slice(slice: &[u8]) {
+    if slice.is_empty() {
+        return;
+    }
+    #[cfg(unix)]
+    unsafe {
+        let _ = munlock(slice.as_ptr() as *const std::ffi::c_void, slice.len());
+    }
+    #[cfg(windows)]
+    unsafe {
+        let _ = VirtualUnlock(slice.as_ptr() as *mut std::ffi::c_void, slice.len());
+    }
+}
+
+/// Detecta si hay un depurador o analizador forense adjunto al proceso en tiempo de ejecución.
+pub fn is_debugger_present() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(content) = std::fs::read_to_string("/proc/self/status") {
+            for line in content.lines() {
+                if line.starts_with("TracerPid:") {
+                    let pid_str = line["TracerPid:".len()..].trim();
+                    if let Ok(pid) = pid_str.parse::<u32>() {
+                        return pid != 0;
+                    }
+                }
+            }
+        }
+        false
+    }
+    #[cfg(windows)]
+    {
+        unsafe { IsDebuggerPresent() != 0 }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        false
+    }
+}
+
 /// Contenedor de clave secreta de 32 bytes con auto-destrucción forense en RAM.
 #[derive(Clone)]
 pub struct SecureKey {
@@ -78,6 +147,7 @@ pub struct SecureKey {
 
 impl SecureKey {
     pub fn new(key: [u8; 32]) -> Self {
+        lock_memory_slice(&key);
         Self { key }
     }
 
@@ -88,6 +158,7 @@ impl SecureKey {
 
 impl Drop for SecureKey {
     fn drop(&mut self) {
+        unlock_memory_slice(&self.key);
         zeroize_slice(&mut self.key);
     }
 }

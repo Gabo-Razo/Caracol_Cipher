@@ -51,7 +51,8 @@ fn print_help() {
     println!("              -v, --visual                Muestra la animación interactiva en terminal");
     println!("              --dim <N>                   Dimensión mínima de matriz NxN (defecto: 128)");
     println!("              --decoys <N>                Número de caracoles señuelo (defecto: 8)");
-    println!("              --false-exits <N>           Salidas falsas y trampas por señuelo (defecto: 16)");
+    println!("              --false-exits <N>           Salidas falsas y trampas por señuelo (defecto: 16)
+              --shred                     Trituración destructiva en 6 fases del archivo original");
     println!();
     println!("    \x1b[1;31mseal\x1b[0m      Cifra en contenedor autónomo .snail v6");
     println!("              -i, --in <archivo>          Archivo de entrada a cifrar");
@@ -63,7 +64,8 @@ fn print_help() {
     println!("              -v, --visual                Muestra animación interactiva en terminal");
     println!("              --dim <N>                   Dimensión de la matriz NxN (defecto: 128)");
     println!("              --decoys <N>                Número de señuelos en laberinto (defecto: 8)");
-    println!("              --false-exits <N>           Salidas falsas por señuelo (defecto: 16)");
+    println!("              --false-exits <N>           Salidas falsas por señuelo (defecto: 16)
+              --shred                     Trituración destructiva en 6 fases del archivo original");
     println!();
     println!("    \x1b[1;31mopen\x1b[0m      Descifra un contenedor autónomo .snail v6");
     println!("              -i, --in <archivo.snail>    Archivo contenedor .snail a abrir");
@@ -134,6 +136,7 @@ fn main() {
             decoys,
             false_exits,
             visual,
+            shred,
         } => exec_hide(
             &carrier_path,
             input_path.as_deref(),
@@ -146,6 +149,7 @@ fn main() {
             decoys,
             false_exits,
             visual,
+            shred,
         ),
         SubCommand::Extract {
             input_path,
@@ -171,6 +175,7 @@ fn main() {
             decoys,
             false_exits,
             visual,
+            shred,
         } => exec_seal(
             input_path.as_deref(),
             raw_text.as_deref(),
@@ -182,6 +187,7 @@ fn main() {
             decoys,
             false_exits,
             visual,
+            shred,
         ),
         SubCommand::Open {
             input_path,

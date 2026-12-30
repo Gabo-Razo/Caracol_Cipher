@@ -238,6 +238,31 @@ fn verify_and_locate_payload(
     Some((blob_offset, dimension, num_decoys + 1))
 }
 
+/// Clona los metadatos de tiempo de acceso y modificación (Timestomping)
+/// desde el archivo portador fuente hacia el archivo de salida generado.
+pub fn timestomp_carrier(source_carrier: &std::path::Path, destination_file: &std::path::Path) -> Result<(), String> {
+    use std::fs::{self, File, FileTimes};
+
+    let meta = fs::metadata(source_carrier)
+        .map_err(|e| format!("Error al leer metadatos de {}: {}", source_carrier.display(), e))?;
+
+    let mut times = FileTimes::new();
+    if let Ok(mtime) = meta.modified() {
+        times = times.set_modified(mtime);
+    }
+    if let Ok(atime) = meta.accessed() {
+        times = times.set_accessed(atime);
+    }
+
+    let file = File::options().write(true).open(destination_file)
+        .map_err(|e| format!("Error al abrir {} para timestomping: {}", destination_file.display(), e))?;
+
+    file.set_times(times)
+        .map_err(|e| format!("Error al aplicar timestomping en {}: {}", destination_file.display(), e))?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

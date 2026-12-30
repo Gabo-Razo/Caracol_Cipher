@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod commands;
+pub mod prompt;
 
 pub use args::{CliParser, SubCommand};
 pub use commands::{

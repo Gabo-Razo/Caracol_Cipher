@@ -23,6 +23,7 @@ pub enum SubCommand {
         decoys: usize,
         false_exits: usize,
         visual: bool,
+        shred: bool,
     },
     Extract {
         input_path: String,
@@ -42,6 +43,7 @@ pub enum SubCommand {
         decoys: usize,
         false_exits: usize,
         visual: bool,
+        shred: bool,
     },
     Open {
         input_path: String,
@@ -120,9 +122,11 @@ impl CliParser {
                     }
                 }
                 "-p" | "--passphrase" => {
-                    i += 1;
-                    if i < args.len() {
+                    if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                        i += 1;
                         passphrase = Some(args[i].clone());
+                    } else {
+                        passphrase = Some("".to_string());
                     }
                 }
                 _ => {}
@@ -158,9 +162,11 @@ impl CliParser {
                     }
                 }
                 "-p" | "--passphrase" => {
-                    i += 1;
-                    if i < args.len() {
+                    if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                        i += 1;
                         passphrase = Some(args[i].clone());
+                    } else {
+                        passphrase = Some("".to_string());
                     }
                 }
                 arg if !arg.starts_with('-') && target_path.is_none() => {
@@ -192,6 +198,7 @@ impl CliParser {
         let mut decoys = 8;
         let mut false_exits = 16;
         let mut visual = false;
+        let mut shred = false;
 
         let mut i = 0;
         while i < args.len() {
@@ -217,8 +224,12 @@ impl CliParser {
                     if i < args.len() { key_path = Some(args[i].clone()); }
                 }
                 "-p" | "--passphrase" => {
-                    i += 1;
-                    if i < args.len() { passphrase = Some(args[i].clone()); }
+                    if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                        i += 1;
+                        passphrase = Some(args[i].clone());
+                    } else {
+                        passphrase = Some("".to_string());
+                    }
                 }
                 "-m" | "--message" => {
                     i += 1;
@@ -226,6 +237,9 @@ impl CliParser {
                 }
                 "-v" | "--visual" => {
                     visual = true;
+                }
+                "--shred" => {
+                    shred = true;
                 }
                 "--dim" => {
                     i += 1;
@@ -262,6 +276,7 @@ impl CliParser {
             decoys,
             false_exits,
             visual,
+            shred,
         })
     }
 
@@ -288,8 +303,12 @@ impl CliParser {
                     if i < args.len() { key_path = Some(args[i].clone()); }
                 }
                 "-p" | "--passphrase" => {
-                    i += 1;
-                    if i < args.len() { passphrase = Some(args[i].clone()); }
+                    if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                        i += 1;
+                        passphrase = Some(args[i].clone());
+                    } else {
+                        passphrase = Some("".to_string());
+                    }
                 }
                 "-v" | "--visual" => {
                     visual = true;
@@ -324,6 +343,7 @@ impl CliParser {
         let mut decoys = 8;
         let mut false_exits = 16;
         let mut visual = false;
+        let mut shred = false;
 
         let mut i = 0;
         while i < args.len() {
@@ -345,8 +365,12 @@ impl CliParser {
                     if i < args.len() { key_path = Some(args[i].clone()); }
                 }
                 "-p" | "--passphrase" => {
-                    i += 1;
-                    if i < args.len() { passphrase = Some(args[i].clone()); }
+                    if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                        i += 1;
+                        passphrase = Some(args[i].clone());
+                    } else {
+                        passphrase = Some("".to_string());
+                    }
                 }
                 "-m" | "--message" => {
                     i += 1;
@@ -354,6 +378,9 @@ impl CliParser {
                 }
                 "-v" | "--visual" => {
                     visual = true;
+                }
+                "--shred" => {
+                    shred = true;
                 }
                 "--dim" => {
                     i += 1;
@@ -390,6 +417,7 @@ impl CliParser {
             decoys,
             false_exits,
             visual,
+            shred,
         })
     }
 
@@ -416,8 +444,12 @@ impl CliParser {
                     if i < args.len() { key_path = Some(args[i].clone()); }
                 }
                 "-p" | "--passphrase" => {
-                    i += 1;
-                    if i < args.len() { passphrase = Some(args[i].clone()); }
+                    if i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                        i += 1;
+                        passphrase = Some(args[i].clone());
+                    } else {
+                        passphrase = Some("".to_string());
+                    }
                 }
                 "-v" | "--visual" => {
                     visual = true;

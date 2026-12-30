@@ -2,7 +2,7 @@
 //! Maneja lectura y escritura de archivos, presentación visual y resolución de llaves.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use crate::crypto::{pbkdf2_sha256, random_32, SecureKey};
 use crate::carrier::{analyze_carrier, extract_from_carrier, hide_in_carrier};
 use crate::format::{open_snail, seal_snail};
@@ -49,12 +49,13 @@ pub fn exec_analyze(target_path: &str, key_path: Option<&str>, passphrase: Optio
 
     let report = analyze_carrier(&data, key.as_ref());
 
-    println!("  Formato detectado  : {}", report.format.name());
+    println!("  Formato detectado  : \x1b[1m{}\x1b[0m", report.format.name());
     println!("  Tamaño total       : {} bytes ({:.2} KB)", report.file_size, report.file_size as f64 / 1024.0);
     println!("  Fin legítimo (EOF) : byte {}", report.legitimate_eof);
 
     if report.payload_detected {
-        println!("\n  \x1b[1;31m[CARGA CARACOL DETECTADA Y AUTENTICADA]\x1b[0m");
+        println!();
+        println!("  \x1b[1;32m[CARGA CARACOL DETECTADA Y AUTENTICADA]\x1b[0m");
         if let Some(offset) = report.payload_offset {
             println!("  Offset de inyección: byte {}", offset);
         }
@@ -65,13 +66,15 @@ pub fn exec_analyze(target_path: &str, key_path: Option<&str>, passphrase: Optio
             println!("  Laberinto Caracol  : {} caracoles (1 Real + {} Señuelos Estructurales)", total, total - 1);
         }
         println!("  Estado             : Cifrado con llave privada verificada (HMAC OK)");
-    } else if key.is_some() {
-        println!("\n  \x1b[1;31m[i] RESULTADO:\x1b[0m No se detectó ninguna carga Caracol vinculada a esta llave.");
-        println!("      (El archivo es un documento limpio o fue cifrado con otra clave distinta)");
     } else {
-        println!("\n  \x1b[1;31m[i] MODO SIGILOSO ACTIVO:\x1b[0m No se detectó ninguna firma pública en texto plano.");
-        println!("      Para verificar si contiene una carga oculta con conocimiento cero,");
-        println!("      ejecute: \x1b[1mcaracol -a {} -k <tu_llave.key>\x1b[0m", target_path);
+        println!();
+        println!("  \x1b[1;34m[i] MODO SIGILOSO ACTIVO:\x1b[0m No se detectó ninguna firma pública en texto plano.");
+        println!("      El archivo anfitrión se muestra limpio.");
+        if key.is_none() {
+            println!("      (Si este archivo contiene una carga oculta, proporciona tu llave privada con -k o -p)");
+        } else {
+            println!("      (La llave proporcionada no autenticó ninguna carga en este archivo)");
+        }
     }
     println!("\x1b[1;31m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\x1b[0m");
 
@@ -91,16 +94,23 @@ pub fn exec_hide(
     decoys: usize,
     false_exits: usize,
     visual: bool,
+    shred: bool,
 ) -> Result<(), String> {
     let carrier_data = fs::read(carrier_path)
         .map_err(|e| format!("Error al abrir recipiente {}: {}", carrier_path, e))?;
 
     let (input_data, input_name) = if let Some(text) = raw_text {
         (text.as_bytes().to_vec(), Some("secreto.txt".to_string()))
-    } else if let Some(path) = input_path {
-        let data = fs::read(path).map_err(|e| format!("Error al abrir archivo de entrada {}: {}", path, e))?;
-        let fname = Path::new(path).file_name().and_then(|f| f.to_str()).map(|f| f.to_string());
-        (data, fname)
+    } else if let Some(path_str) = input_path {
+        let p = Path::new(path_str);
+        if p.is_dir() {
+            let (bundle, bname) = crate::format::pack_directory(p)?;
+            (bundle, Some(bname))
+        } else {
+            let data = fs::read(p).map_err(|e| format!("Error al abrir archivo de entrada {}: {}", path_str, e))?;
+            let fname = p.file_name().and_then(|f| f.to_str()).map(|f| f.to_string());
+            (data, fname)
+        }
     } else {
         return Err("Se debe proporcionar un archivo (-i) o texto directo (-t)".to_string());
     };
@@ -128,6 +138,21 @@ pub fn exec_hide(
 
     fs::write(out_path, protected_data)
         .map_err(|e| format!("Error al escribir {}: {}", out_path, e))?;
+
+    // Timestomping: clonar fechas de acceso y modificación del anfitrión
+    if let Err(e) = crate::carrier::timestomp_carrier(Path::new(carrier_path), Path::new(out_path)) {
+        eprintln!("   -> [Aviso Timestomping]: {}", e);
+    } else {
+        println!("   -> Metadatos MACB clonados del anfitrión (Timestomping activo).");
+    }
+
+    // Triturar archivo/directorio original si se solicitó --shred
+    if shred {
+        if let Some(path_str) = input_path {
+            crate::crypto::secure_shred(Path::new(path_str))?;
+            println!("   -> \x1b[1;33m[CARACOL SHRED]\x1b[0m Origen triturado destructivamente en 6 fases.");
+        }
+    }
 
     println!("\x1b[1;31m[ÉXITO]\x1b[0m Archivo protegido generado en: \x1b[1m{}\x1b[0m", out_path);
     println!("   -> El archivo anfitrión sigue siendo totalmente funcional y compatible.");
@@ -157,40 +182,68 @@ pub fn exec_extract(
         crate::engine::render_decrypt_animation(result.dimension);
     }
 
-    let final_out_path = match out_path {
-        Some(p) => p.to_string(),
-        None => {
-            let candidate = if let Some(ref orig_name) = result.file_extension {
-                if orig_name.starts_with('.') {
-                    let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
-                    format!("recuperado_{}{}", stem, orig_name)
+    if crate::format::is_directory_bundle(&result.payload) {
+        let target_dir = match out_path {
+            Some(p) => PathBuf::from(p),
+            None => {
+                let base_stem = if let Some(ref ext_name) = result.file_extension {
+                    if ext_name.ends_with(".snaildir") {
+                        &ext_name[..ext_name.len() - 9]
+                    } else {
+                        ext_name
+                    }
                 } else {
-                    orig_name.clone()
+                    "directorio_restaurado"
+                };
+                let candidate = PathBuf::from(base_stem);
+                if candidate.exists() {
+                    PathBuf::from(format!("restaurado_{}", base_stem))
+                } else {
+                    candidate
                 }
-            } else {
-                let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
-                format!("recuperado_{}.bin", stem)
-            };
-
-            if Path::new(&candidate).exists() {
-                format!("restaurado_{}", candidate)
-            } else {
-                candidate
             }
-        }
-    };
+        };
 
-    fs::write(&final_out_path, &result.payload)
-        .map_err(|e| format!("Error al guardar {}: {}", final_out_path, e))?;
+        let count = crate::format::unpack_directory(&result.payload, &target_dir)?;
+        println!("\x1b[1;31m[ÉXITO]\x1b[0m Directorio completo restaurado: \x1b[1m{}\x1b[0m ({} archivos extraídos)", target_dir.display(), count);
+        println!("   -> Laberinto resuelto: {} caracoles analizados ({} señuelos neutralizados)", result.num_decoys + 1, result.num_decoys);
+        println!("   -> Dimensión matriz  : {}x{}", result.dimension, result.dimension);
+    } else {
+        let final_out_path = match out_path {
+            Some(p) => p.to_string(),
+            None => {
+                let candidate = if let Some(ref orig_name) = result.file_extension {
+                    if orig_name.starts_with('.') {
+                        let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
+                        format!("recuperado_{}{}", stem, orig_name)
+                    } else {
+                        orig_name.clone()
+                    }
+                } else {
+                    let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
+                    format!("recuperado_{}.bin", stem)
+                };
 
-    println!("\x1b[1;31m[ÉXITO]\x1b[0m Contenido descifrado y restaurado a su estado original:");
-    println!("   -> Laberinto resuelto: {} caracoles analizados ({} señuelos neutralizados)", result.num_decoys + 1, result.num_decoys);
-    println!("   -> Dimensión matriz  : {}x{}", result.dimension, result.dimension);
-    println!("   -> Archivo generado  : \x1b[1m{}\x1b[0m ({} bytes)", final_out_path, result.payload.len());
+                if Path::new(&candidate).exists() {
+                    format!("restaurado_{}", candidate)
+                } else {
+                    candidate
+                }
+            }
+        };
 
-    if let Ok(text) = std::str::from_utf8(&result.payload) {
-        if text.chars().all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t') && text.len() <= 1000 {
-            println!("   -> Contenido: \"\x1b[1;31m{}\x1b[0m\"", text);
+        fs::write(&final_out_path, &result.payload)
+            .map_err(|e| format!("Error al guardar {}: {}", final_out_path, e))?;
+
+        println!("\x1b[1;31m[ÉXITO]\x1b[0m Contenido descifrado y restaurado a su estado original:");
+        println!("   -> Laberinto resuelto: {} caracoles analizados ({} señuelos neutralizados)", result.num_decoys + 1, result.num_decoys);
+        println!("   -> Dimensión matriz  : {}x{}", result.dimension, result.dimension);
+        println!("   -> Archivo generado  : \x1b[1m{}\x1b[0m ({} bytes)", final_out_path, result.payload.len());
+
+        if let Ok(text) = std::str::from_utf8(&result.payload) {
+            if text.chars().all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t') && text.len() <= 1000 {
+                println!("   -> Contenido: \"\x1b[1;31m{}\x1b[0m\"", text);
+            }
         }
     }
 
@@ -201,7 +254,7 @@ pub fn exec_extract(
     Ok(())
 }
 
-/// Sella un archivo en un contenedor autónomo .snail v6
+/// Sella un archivo o directorio en un contenedor autónomo .snail v6
 pub fn exec_seal(
     input_path: Option<&str>,
     raw_text: Option<&str>,
@@ -213,16 +266,25 @@ pub fn exec_seal(
     decoys: usize,
     false_exits: usize,
     visual: bool,
+    shred: bool,
 ) -> Result<(), String> {
     let (input_data, input_name, default_name) = if let Some(text) = raw_text {
         (text.as_bytes().to_vec(), Some("secreto.txt".to_string()), "secreto.snail".to_string())
-    } else if let Some(path) = input_path {
-        let data = fs::read(path).map_err(|e| format!("Error al abrir {}: {}", path, e))?;
-        let fname = Path::new(path).file_name().and_then(|f| f.to_str()).map(|f| f.to_string());
-        let def = format!("{}.snail", path);
-        (data, fname, def)
+    } else if let Some(path_str) = input_path {
+        let p = Path::new(path_str);
+        if p.is_dir() {
+            let (bundle, bname) = crate::format::pack_directory(p)?;
+            let clean_name = path_str.trim_end_matches(['/', '\\']);
+            let def = format!("{}.snail", clean_name);
+            (bundle, Some(bname), def)
+        } else {
+            let data = fs::read(p).map_err(|e| format!("Error al abrir {}: {}", path_str, e))?;
+            let fname = p.file_name().and_then(|f| f.to_str()).map(|f| f.to_string());
+            let def = format!("{}.snail", path_str);
+            (data, fname, def)
+        }
     } else {
-        return Err("Se debe proporcionar un archivo (-i) o texto directo (-t)".to_string());
+        return Err("Se debe proporcionar un archivo/directorio (-i) o texto directo (-t)".to_string());
     };
 
     let key = resolve_required_key(key_path, passphrase)?;
@@ -248,6 +310,14 @@ pub fn exec_seal(
 
     fs::write(final_out, sealed)
         .map_err(|e| format!("Error al escribir {}: {}", final_out, e))?;
+
+    // Triturar origen si se solicitó --shred
+    if shred {
+        if let Some(path_str) = input_path {
+            crate::crypto::secure_shred(Path::new(path_str))?;
+            println!("   -> \x1b[1;33m[CARACOL SHRED]\x1b[0m Origen triturado destructivamente en 6 fases.");
+        }
+    }
 
     println!("\x1b[1;31m[ÉXITO]\x1b[0m Archivo sellado: \x1b[1m{}\x1b[0m", final_out);
 
@@ -275,40 +345,68 @@ pub fn exec_open(
         crate::engine::render_decrypt_animation(result.dimension);
     }
 
-    let final_out_path = match out_path {
-        Some(p) => p.to_string(),
-        None => {
-            let candidate = if let Some(ref orig_name) = result.file_extension {
-                if orig_name.starts_with('.') {
-                    let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
-                    let base = if stem.ends_with(".snail") { &stem[..stem.len() - 6] } else { stem };
-                    format!("restaurado_{}{}", base, orig_name)
+    if crate::format::is_directory_bundle(&result.payload) {
+        let target_dir = match out_path {
+            Some(p) => PathBuf::from(p),
+            None => {
+                let base_stem = if let Some(ref ext_name) = result.file_extension {
+                    if ext_name.ends_with(".snaildir") {
+                        &ext_name[..ext_name.len() - 9]
+                    } else {
+                        ext_name
+                    }
                 } else {
-                    orig_name.clone()
+                    "directorio_restaurado"
+                };
+                let candidate = PathBuf::from(base_stem);
+                if candidate.exists() {
+                    PathBuf::from(format!("restaurado_{}", base_stem))
+                } else {
+                    candidate
                 }
-            } else {
-                let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
-                format!("restaurado_{}.bin", stem)
-            };
-
-            if Path::new(&candidate).exists() {
-                format!("restaurado_{}", candidate)
-            } else {
-                candidate
             }
-        }
-    };
+        };
 
-    fs::write(&final_out_path, &result.payload)
-        .map_err(|e| format!("Error al guardar {}: {}", final_out_path, e))?;
+        let count = crate::format::unpack_directory(&result.payload, &target_dir)?;
+        println!("\x1b[1;31m[ÉXITO]\x1b[0m Directorio completo restaurado: \x1b[1m{}\x1b[0m ({} archivos extraídos)", target_dir.display(), count);
+        println!("   -> Laberinto resuelto: {} caracoles analizados ({} señuelos neutralizados)", result.num_decoys + 1, result.num_decoys);
+        println!("   -> Dimensión matriz  : {}x{}", result.dimension, result.dimension);
+    } else {
+        let final_out_path = match out_path {
+            Some(p) => p.to_string(),
+            None => {
+                let candidate = if let Some(ref orig_name) = result.file_extension {
+                    if orig_name.starts_with('.') {
+                        let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
+                        let base = if stem.ends_with(".snail") { &stem[..stem.len() - 6] } else { stem };
+                        format!("restaurado_{}{}", base, orig_name)
+                    } else {
+                        orig_name.clone()
+                    }
+                } else {
+                    let stem = Path::new(input_path).file_stem().unwrap().to_str().unwrap();
+                    format!("restaurado_{}.bin", stem)
+                };
 
-    println!("\x1b[1;31m[ÉXITO]\x1b[0m Archivo restaurado a su estado original: \x1b[1m{}\x1b[0m", final_out_path);
-    println!("   -> Laberinto resuelto: {} caracoles analizados ({} señuelos neutralizados)", result.num_decoys + 1, result.num_decoys);
-    println!("   -> Dimensión matriz  : {}x{}", result.dimension, result.dimension);
+                if Path::new(&candidate).exists() {
+                    format!("restaurado_{}", candidate)
+                } else {
+                    candidate
+                }
+            }
+        };
 
-    if let Ok(text) = std::str::from_utf8(&result.payload) {
-        if text.chars().all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t') && text.len() <= 1000 {
-            println!("   -> Contenido: \"\x1b[1;31m{}\x1b[0m\"", text);
+        fs::write(&final_out_path, &result.payload)
+            .map_err(|e| format!("Error al guardar {}: {}", final_out_path, e))?;
+
+        println!("\x1b[1;31m[ÉXITO]\x1b[0m Archivo restaurado a su estado original: \x1b[1m{}\x1b[0m", final_out_path);
+        println!("   -> Laberinto resuelto: {} caracoles analizados ({} señuelos neutralizados)", result.num_decoys + 1, result.num_decoys);
+        println!("   -> Dimensión matriz  : {}x{}", result.dimension, result.dimension);
+
+        if let Ok(text) = std::str::from_utf8(&result.payload) {
+            if text.chars().all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t') && text.len() <= 1000 {
+                println!("   -> Contenido: \"\x1b[1;31m{}\x1b[0m\"", text);
+            }
         }
     }
 
@@ -319,22 +417,40 @@ pub fn exec_open(
     Ok(())
 }
 
-
-
-/// Resuelve una llave obligatoria desde archivo o contraseña
+/// Resuelve una llave obligatoria desde archivo o contraseña, o mediante prompt interactivo seguro
 fn resolve_required_key(key_path: Option<&str>, passphrase: Option<&str>) -> Result<SecureKey, String> {
-    resolve_optional_key(key_path, passphrase)
-        .ok_or_else(|| "Se requiere especificar una llave (-k <archivo.key>) o contraseña (-p <passphrase>)".to_string())
+    if let Some(key) = resolve_optional_key(key_path, passphrase) {
+        return Ok(key);
+    }
+
+    // Comprobar detección de depurador/observación
+    if crate::crypto::mem::is_debugger_present() {
+        eprintln!("\x1b[1;33m[!]\x1b[0m AVISO ANTI-FORENSE: Entorno bajo depuración o análisis detectado.");
+    }
+
+    // Solicitar interactivamente contraseña maestra sin eco en consola
+    let prompt_str = "\x1b[1;33m[?]\x1b[0m Ingrese contraseña maestra: ";
+    let entered_pass = crate::cli::prompt::read_secure_passphrase(prompt_str)?;
+    let salt = b"caracol_v6_fixed_kdf_salt";
+    let mut key_bytes = [0u8; 32];
+    pbkdf2_sha256(entered_pass.as_bytes(), salt, 100_000, &mut key_bytes);
+
+    let mut pass_bytes = entered_pass.into_bytes();
+    crate::crypto::zeroize_slice(&mut pass_bytes);
+
+    Ok(SecureKey::new(key_bytes))
 }
 
 /// Resuelve una llave si fue proporcionada por bandera o existe una llave por defecto
 fn resolve_optional_key(key_path: Option<&str>, passphrase: Option<&str>) -> Option<SecureKey> {
-    // 1. Si se pasó una contraseña por -p
+    // 1. Si se pasó una contraseña por -p y no está vacía
     if let Some(pass) = passphrase {
-        let salt = b"caracol_v6_fixed_kdf_salt";
-        let mut key_bytes = [0u8; 32];
-        pbkdf2_sha256(pass.as_bytes(), salt, 100_000, &mut key_bytes);
-        return Some(SecureKey::new(key_bytes));
+        if !pass.is_empty() {
+            let salt = b"caracol_v6_fixed_kdf_salt";
+            let mut key_bytes = [0u8; 32];
+            pbkdf2_sha256(pass.as_bytes(), salt, 100_000, &mut key_bytes);
+            return Some(SecureKey::new(key_bytes));
+        }
     }
 
     // 2. Si se pasó una ruta por -k
